@@ -40,10 +40,9 @@ Wallet SelectWallet(string prompt)
 while (true)
 {
     Console.WriteLine();
-    Console.WriteLine($"Blocks: {blockChainService.Chain.Count - 1} | Current Reward: {blockChainService.GetCurrentReward()} coins");
     Console.WriteLine("1. Mine Block");
-    Console.WriteLine("2. Mine N Blocks (Halving Test)");
-    Console.WriteLine("3. Add Transaction");
+    Console.WriteLine("2. Transfer Coins");
+    Console.WriteLine("3. Mining Statistics");
     Console.WriteLine("4. Display Balances");
     Console.WriteLine("5. Display Chain");
     Console.WriteLine("6. Validate Chain");
@@ -70,27 +69,6 @@ while (true)
             break;
 
         case "2":
-            var halvingMiner = SelectWallet("Who will mine the blocks?");
-            Console.Write("How many blocks to mine: ");
-            if (int.TryParse(Console.ReadLine(), out int count) && count > 0)
-            {
-                for (int i = 0; i < count; i++)
-                {
-                    var currentReward = blockChainService.GetCurrentReward();
-                    await blockChainService.MineBlockAsync(halvingMiner.Address);
-                    int blockIndex = blockChainService.Chain.Count - 1;
-                    decimal minerBalance = balanceService.GetBalance(halvingMiner.Address, blockChainService.Chain);
-                    Console.WriteLine($"Block #{blockIndex} | Reward: {currentReward} | {halvingMiner.Name} balance: {minerBalance}");
-                }
-                Console.WriteLine($"Next block reward: {blockChainService.GetCurrentReward()}");
-            }
-            else
-            {
-                Console.WriteLine("Invalid block count.");
-            }
-            break;
-
-        case "3":
             var sender = SelectWallet("From:");
             var receiver = SelectWallet("To:");
             Console.Write("Amount: ");
@@ -106,11 +84,8 @@ while (true)
                     }
                     else
                     {
-                        var addResult = blockChainService.Mempool.AddTransaction(tx);
-                        if (!addResult.isValid)
-                            Console.WriteLine($"Error: {addResult.errorMessage}");
-                        else
-                            Console.WriteLine($"Transaction added: {sender.Name} -> {receiver.Name} ({amount} coins)");
+                        await blockChainService.AddBlockAsync(new List<Transaction> { tx }, sender.Name);
+                        Console.WriteLine($"Transfer completed: {sender.Name} -> {receiver.Name} ({amount} coins)");
                     }
                 }
                 catch (Exception ex)
@@ -120,8 +95,11 @@ while (true)
             }
             break;
 
+        case "3":
+            blockChainService.PrintMiningStatistics();
+            break;
+
         case "4":
-            Console.WriteLine($"Current mining reward: {blockChainService.GetCurrentReward()} coins");
             Console.WriteLine($"Alice ({alicewallet.Address}): {balanceService.GetBalance(alicewallet.Address, blockChainService.Chain)}");
             Console.WriteLine($"Bob ({bobwallet.Address}): {balanceService.GetBalance(bobwallet.Address, blockChainService.Chain)}");
             Console.WriteLine($"Charlie ({charliewallet.Address}): {balanceService.GetBalance(charliewallet.Address, blockChainService.Chain)}");

@@ -12,7 +12,7 @@ namespace BlockChain_Colisiym.Services
         private int _difficulty = 1;
         public readonly decimal _targetBlockTime = 2; 
         public readonly int _adjustEveryNBlocks = 3;
-        private readonly decimal _miningReward = 50; // Reward for mining a block
+        private readonly decimal _miningReward = 10; // Reward for mining a block
         private readonly int _halvingInterval = 5; // Halving every 5 blocks
         private readonly int maxTransactionsPerBlock = 5; // Maximum number of transactions per block
 
@@ -102,6 +102,54 @@ namespace BlockChain_Colisiym.Services
             }
 
             return reward;
+        }
+
+        // Подсчет общего количества созданных монет (сумма всех Coinbase-транзакций)
+        public decimal GetTotalCreatedCoins()
+        {
+            decimal totalCreated = 0;
+
+            foreach (var block in Chain)
+            {
+                foreach (var tx in block.Transactions)
+                {
+                    if (tx.IsCoinbase)
+                    {
+                        totalCreated += tx.Amount;
+                    }
+                }
+            }
+
+            return totalCreated;
+        }
+
+        // Статистика майнинга
+        public void PrintMiningStatistics()
+        {
+            int coinbaseCount = 0;
+            int regularCount = 0;
+            decimal totalCreated = 0;
+
+            foreach (var block in Chain)
+            {
+                foreach (var tx in block.Transactions)
+                {
+                    if (tx.IsCoinbase)
+                    {
+                        coinbaseCount++;
+                        totalCreated += tx.Amount;
+                    }
+                    else
+                    {
+                        regularCount++;
+                    }
+                }
+            }
+
+            Console.WriteLine($"Blocks in chain: {Chain.Count - 1}");
+            Console.WriteLine($"Coinbase transactions: {coinbaseCount}");
+            Console.WriteLine($"Regular transactions: {regularCount}");
+            Console.WriteLine($"Total coins created: {totalCreated}");
         }
 
         public bool MineBlock(
