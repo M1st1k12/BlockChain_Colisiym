@@ -13,6 +13,7 @@ namespace BlockChain_Colisiym.Services
         public readonly decimal _targetBlockTime = 2; 
         public readonly int _adjustEveryNBlocks = 3;
         private readonly decimal _miningReward = 50; // Reward for mining a block
+        private readonly int _halvingInterval = 5; // Halving every 5 blocks
         private readonly int maxTransactionsPerBlock = 5; // Maximum number of transactions per block
 
 
@@ -88,6 +89,21 @@ namespace BlockChain_Colisiym.Services
         //    AdjustDifficulty();
         //}
 
+        // Расчет текущей награды майнера с учетом халвинга (уменьшение вдвое каждые 5 блоков)
+        public decimal GetCurrentReward()
+        {
+            int minedBlocks = Math.Max(0, Chain.Count - 1);
+            int halvings = minedBlocks / _halvingInterval;
+            decimal reward = _miningReward;
+
+            for (int i = 0; i < halvings; i++)
+            {
+                reward /= 2m;
+            }
+
+            return reward;
+        }
+
         public bool MineBlock(
             string minerAddress,
             bool allowEmptyBlock = false,
@@ -113,7 +129,7 @@ namespace BlockChain_Colisiym.Services
             }
 
             var blockTransactions = new List<Transaction>(pendingTransactions);
-            var coinBaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward);
+            var coinBaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), GetCurrentReward());
             blockTransactions.Insert(0, coinBaseTransaction);
 
             AddBlock(blockTransactions, minerAddress.Trim(), checkBalances: checkBalances);
@@ -146,7 +162,7 @@ namespace BlockChain_Colisiym.Services
             }
 
             var blockTransactions = new List<Transaction>(pendingTransactions);
-            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward);
+            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), GetCurrentReward());
             blockTransactions.Insert(0, coinbaseTransaction);
 
             await AddBlockAsync(blockTransactions, minerAddress.Trim(), checkBalances: checkBalances);
@@ -254,7 +270,7 @@ namespace BlockChain_Colisiym.Services
             }
 
             var transactionCopy = new List<Transaction>(transactions);
-            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress, _miningReward);
+            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress, GetCurrentReward());
             transactionCopy.Insert(0, coinbaseTransaction);
 
             var lastBlock = Chain[Chain.Count - 1];
@@ -294,7 +310,7 @@ namespace BlockChain_Colisiym.Services
             }
 
             var transactionCopy = new List<Transaction>(transactions);
-            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress, _miningReward);
+            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress, GetCurrentReward());
             transactionCopy.Insert(0, coinbaseTransaction);
 
             var lastBlock = Chain[Chain.Count - 1];

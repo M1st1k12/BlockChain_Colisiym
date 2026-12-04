@@ -40,10 +40,11 @@ Wallet SelectWallet(string prompt)
 while (true)
 {
     Console.WriteLine();
+    Console.WriteLine($"Blocks: {blockChainService.Chain.Count - 1} | Current Reward: {blockChainService.GetCurrentReward()} coins");
     Console.WriteLine("1. Mine Block");
-    Console.WriteLine("2. Add Transaction");
-    Console.WriteLine("3. Test Tamper Amount");
-    Console.WriteLine("4. Test Fake Signature (Bob signs for Alice)");
+    Console.WriteLine("2. Mine N Blocks (Halving Test)");
+    Console.WriteLine("3. Add Transaction");
+    Console.WriteLine("4. Display Balances");
     Console.WriteLine("5. Display Chain");
     Console.WriteLine("6. Validate Chain");
     Console.WriteLine("0. Exit");
@@ -55,11 +56,12 @@ while (true)
     switch (enter)
     {
         case "1":
-            var miner = SelectWallet("Who will mine the block (+50 coins)?");
+            var reward = blockChainService.GetCurrentReward();
+            var miner = SelectWallet($"Who will mine the block (+{reward} coins)?");
             try
             {
                 await blockChainService.MineBlockAsync(miner.Address);
-                Console.WriteLine($"Block mined! {miner.Name} received 50 coins.");
+                Console.WriteLine($"Block #{blockChainService.Chain.Count - 1} mined! {miner.Name} received {reward} coins.");
             }
             catch (Exception ex)
             {
@@ -68,6 +70,27 @@ while (true)
             break;
 
         case "2":
+            var halvingMiner = SelectWallet("Who will mine the blocks?");
+            Console.Write("How many blocks to mine: ");
+            if (int.TryParse(Console.ReadLine(), out int count) && count > 0)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    var currentReward = blockChainService.GetCurrentReward();
+                    await blockChainService.MineBlockAsync(halvingMiner.Address);
+                    int blockIndex = blockChainService.Chain.Count - 1;
+                    decimal minerBalance = balanceService.GetBalance(halvingMiner.Address, blockChainService.Chain);
+                    Console.WriteLine($"Block #{blockIndex} | Reward: {currentReward} | {halvingMiner.Name} balance: {minerBalance}");
+                }
+                Console.WriteLine($"Next block reward: {blockChainService.GetCurrentReward()}");
+            }
+            else
+            {
+                Console.WriteLine("Invalid block count.");
+            }
+            break;
+
+        case "3":
             var sender = SelectWallet("From:");
             var receiver = SelectWallet("To:");
             Console.Write("Amount: ");
@@ -97,61 +120,11 @@ while (true)
             }
             break;
 
-        case "3":
-            var tamperedTx = transactionService.CreateTransaction(alicewallet.Address, bobwallet.Address, 10, alicewallet);
-            tamperedTx.Amount = 1000;
-            Console.WriteLine("Alice signed tx for 10 coins, then amount was changed to 1000.");
-
-            var tamperCheck = blockChainService.Mempool.AddTransaction(tamperedTx);
-            Console.WriteLine(tamperCheck.isValid ? "Mempool: accepted" : $"Mempool rejected: {tamperCheck.errorMessage}");
-
-            try
-            {
-                await blockChainService.AddBlockAsync(new List<Transaction> { tamperedTx });
-                Console.WriteLine("Blockchain: accepted");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Blockchain rejected: {ex.Message}");
-            }
-            break;
-
         case "4":
-            // From = Alice, подпись чужим кошельком Bob (ключ Alice)
-            var fakeTx1 = new Transaction(alicewallet.Address, bobwallet.Address, 15, alicewallet.PublicKey);
-            fakeTx1.Signature = bobwallet.Sign(fakeTx1.GetDataToSign());
-            Console.WriteLine("Test 1: From = Alice, signed with bob.Sign() (Alice PublicKey)");
-
-            var check1 = blockChainService.Mempool.AddTransaction(fakeTx1);
-            Console.WriteLine(check1.isValid ? "Mempool: accepted" : $"Mempool rejected: {check1.errorMessage}");
-
-            try
-            {
-                await blockChainService.AddBlockAsync(new List<Transaction> { fakeTx1 });
-                Console.WriteLine("Blockchain: accepted");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Blockchain rejected: {ex.Message}");
-            }
-
-            // From = Alice, подпись и ключ чужого кошелька Bob
-            var fakeTx2 = new Transaction(alicewallet.Address, bobwallet.Address, 15, bobwallet.PublicKey);
-            fakeTx2.Signature = bobwallet.Sign(fakeTx2.GetDataToSign());
-            Console.WriteLine("Test 2: From = Alice, signed with bob.Sign() (Bob PublicKey)");
-
-            var check2 = blockChainService.Mempool.AddTransaction(fakeTx2);
-            Console.WriteLine(check2.isValid ? "Mempool: accepted" : $"Mempool rejected: {check2.errorMessage}");
-
-            try
-            {
-                await blockChainService.AddBlockAsync(new List<Transaction> { fakeTx2 });
-                Console.WriteLine("Blockchain: accepted");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Blockchain rejected: {ex.Message}");
-            }
+            Console.WriteLine($"Current mining reward: {blockChainService.GetCurrentReward()} coins");
+            Console.WriteLine($"Alice ({alicewallet.Address}): {balanceService.GetBalance(alicewallet.Address, blockChainService.Chain)}");
+            Console.WriteLine($"Bob ({bobwallet.Address}): {balanceService.GetBalance(bobwallet.Address, blockChainService.Chain)}");
+            Console.WriteLine($"Charlie ({charliewallet.Address}): {balanceService.GetBalance(charliewallet.Address, blockChainService.Chain)}");
             break;
 
         case "5":
