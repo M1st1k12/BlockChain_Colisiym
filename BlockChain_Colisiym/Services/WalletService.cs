@@ -21,7 +21,7 @@ namespace BlockChain_Colisiym.Services
             return new Wallet(name, address, publicKey, privateKey);
         }
 
-        private string GetAddress(byte[] publicKey)
+        public string GetAddress(byte[] publicKey)
         {
             byte[] hash = SHA256.Create().ComputeHash(publicKey);
             return Convert.ToHexString(hash).ToLower()[..10];

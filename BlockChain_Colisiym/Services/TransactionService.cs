@@ -63,6 +63,12 @@ namespace BlockChain_Colisiym.Services
             {
                 return (false, "Signature is required.");
             }
+            // Проверка, что публичный ключ соответствует адресу отправителя
+            var derivedAddress = _walletService.GetAddress(transaction.PublicKey);
+            if (!string.Equals(derivedAddress, transaction.From, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, "Public key does not match sender address.");
+            }
             if (!_walletService.VerifySignature(transaction.GetDataToSign(), transaction.Signature, transaction.PublicKey))
             {
                 return (false, "Invalid signature.");

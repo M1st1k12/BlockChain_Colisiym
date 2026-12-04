@@ -371,6 +371,14 @@ namespace BlockChain_Colisiym.Services
                 {
                     return false;
                 }
+                foreach (var tx in currentBlock.Transactions)
+                {
+                    var txValidation = _transactionService.ValidateTransaction(tx);
+                    if (!txValidation.isValid)
+                    {
+                        return false;
+                    }
+                }
                 //if (!currentBlock.Hash.StartsWith(TargetPrefix, StringComparison.OrdinalIgnoreCase))
                 //{
                 //    return false;
