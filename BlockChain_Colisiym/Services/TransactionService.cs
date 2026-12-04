@@ -38,6 +38,11 @@ namespace BlockChain_Colisiym.Services
 
         public (bool isValid, string errorMessage) ValidateTransaction(Transaction transaction)
         {
+            // Проверка, является ли транзакция coinbase (создана как вознаграждение за майнинг блока)
+            if (transaction.IsCoinbase)
+            {
+                return (true, string.Empty); // Coinbase transactions are always valid in terms of balance
+            }
             if (string.IsNullOrWhiteSpace(transaction.From))
             {
                 return (false, "Sender address is required.");

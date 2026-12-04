@@ -38,6 +38,15 @@ namespace BlockChain_Colisiym.Services
             }
         }
 
+        public void DisplayMempool(List<Transaction> mempool)
+        {
+            Console.WriteLine("Pending Transactions in Mempool:");
+            foreach (var transaction in mempool)
+            {
+                Console.WriteLine($"Transaction: From {transaction.From} To {transaction.To} Amount {transaction.Amount}");
+            }
+        }
+
         // Выводит все транзакции, где этот кошелек принимал участие
         public void PrintTransactionHistory(BlockChain blockchain, Wallet wallet)
         {

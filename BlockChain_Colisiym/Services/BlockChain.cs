@@ -12,7 +12,8 @@ namespace BlockChain_Colisiym.Services
         private int _difficulty = 1;
         public readonly decimal _targetBlockTime = 2; 
         public readonly int _adjustEveryNBlocks = 3;
-        private readonly decimal _miningReward = 10; // Reward for mining a block
+        private readonly decimal _miningReward = 50; // Reward for mining a block
+        private readonly int maxTransactionsPerBlock = 5; // Maximum number of transactions per block
 
 
         public List<Block> Chain { get; set; }
@@ -20,6 +21,7 @@ namespace BlockChain_Colisiym.Services
         private readonly MiningService _miningService;
         private readonly WalletService _walletService;
         private readonly BalanceService _balanceService;
+        public Mempool Mempool { get; private set; }
         private readonly TransactionService _transactionService;
 
         public int Difficulty { get; private set; } = 10;
@@ -32,6 +34,7 @@ namespace BlockChain_Colisiym.Services
             this.Difficulty = difficulty;
             _miningService = new MiningService(_hashingService);
             _transactionService = new TransactionService();
+            Mempool = new Mempool(_transactionService);
             _walletService = new WalletService();
             _balanceService = new BalanceService();
             AddGenesisBlock("Genesis Block");
@@ -85,14 +88,92 @@ namespace BlockChain_Colisiym.Services
         //    AdjustDifficulty();
         //}
 
-        public void AddBlock(List<Transaction> transactions, string author = "Colisiym")
+        public bool MineBlock(
+            string minerAddress,
+            bool allowEmptyBlock = false,
+            bool checkBalances = true,
+            bool fairSelection = true,
+            int? maxTransactionsOverride = null)
         {
+            if (string.IsNullOrWhiteSpace(minerAddress))
+            {
+                Console.WriteLine("[ВІДХИЛЕНО] Не вказано адресу майнера.");
+                return false;
+            }
+
+            int blockTxLimit = maxTransactionsOverride ?? maxTransactionsPerBlock;
+            var pendingTransactions = fairSelection
+                ? Mempool.PeekFairTransactions(blockTxLimit)
+                : Mempool.PeekTransactions(blockTxLimit);
+
+            if (pendingTransactions.Count == 0 && !allowEmptyBlock)
+            {
+                Console.WriteLine("No transactions to mine.");
+                return false;
+            }
+
+            var blockTransactions = new List<Transaction>(pendingTransactions);
+            var coinBaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward);
+            blockTransactions.Insert(0, coinBaseTransaction);
+
+            AddBlock(blockTransactions, minerAddress.Trim(), checkBalances: checkBalances);
+            Mempool.RemoveTransactions(pendingTransactions);
+            return true;
+        }
+
+        public async Task<bool> MineBlockAsync(
+            string minerAddress,
+            bool allowEmptyBlock = true,
+            bool checkBalances = true,
+            bool fairSelection = true,
+            int? maxTransactionsOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(minerAddress))
+            {
+                Console.WriteLine("[ВІДХИЛЕНО] Не вказано адресу майнера.");
+                return false;
+            }
+
+            int blockTxLimit = maxTransactionsOverride ?? maxTransactionsPerBlock;
+            var pendingTransactions = fairSelection
+                ? Mempool.PeekFairTransactions(blockTxLimit)
+                : Mempool.PeekTransactions(blockTxLimit);
+
+            if (pendingTransactions.Count == 0 && !allowEmptyBlock)
+            {
+                Console.WriteLine("No transactions to mine.");
+                return false;
+            }
+
+            var blockTransactions = new List<Transaction>(pendingTransactions);
+            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward);
+            blockTransactions.Insert(0, coinbaseTransaction);
+
+            await AddBlockAsync(blockTransactions, minerAddress.Trim(), checkBalances: checkBalances);
+            Mempool.RemoveTransactions(pendingTransactions);
+            return true;
+        }
+
+        public void AddBlock(List<Transaction> transactions, string author = "Colisiym", bool checkBalances = true)
+        {
+            var checkedFromMempool = new List<Transaction>();
+            // Проверка валидности транзакций перед добавлением блока
             foreach (var tx in transactions)
             {
                 var isValid = _transactionService.ValidateTransaction(tx);
                 if (!isValid.isValid)
                 {
                     throw new ArgumentException($"Invalid transaction: {isValid.errorMessage}");
+                }
+
+                if (checkBalances)
+                {
+                    var balanceCheck = _transactionService.ValidateBalance(tx, Chain, checkedFromMempool);
+                    if (!balanceCheck.isValid)
+                    {
+                        throw new ArgumentException($"Invalid transaction: {balanceCheck.errorMessage}");
+                    }
+                    checkedFromMempool.Add(tx);
                 }
             }
 
@@ -115,14 +196,25 @@ namespace BlockChain_Colisiym.Services
         }
 
         // Асинхронное добавление блока со списком транзакций (многопоточный майнинг)
-        public async Task AddBlockAsync(List<Transaction> transactions, string author = "Colisiym")
+        public async Task AddBlockAsync(List<Transaction> transactions, string author = "Colisiym", bool checkBalances = true)
         {
+            var checkedFromMempool = new List<Transaction>();
             foreach (var tx in transactions)
             {
                 var isValid = _transactionService.ValidateTransaction(tx);
                 if (!isValid.isValid)
                 {
                     throw new ArgumentException($"Invalid transaction: {isValid.errorMessage}");
+                }
+
+                if (checkBalances)
+                {
+                    var balanceCheck = _transactionService.ValidateBalance(tx, Chain, checkedFromMempool);
+                    if (!balanceCheck.isValid)
+                    {
+                        throw new ArgumentException($"Invalid transaction: {balanceCheck.errorMessage}");
+                    }
+                    checkedFromMempool.Add(tx);
                 }
             }
 
