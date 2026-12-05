@@ -92,7 +92,7 @@ namespace BlockChain_Colisiym.Services
             string minerAddress,
             bool allowEmptyBlock = false,
             bool checkBalances = true,
-            bool fairSelection = true,
+            bool fairSelection = false,
             int? maxTransactionsOverride = null)
         {
             if (string.IsNullOrWhiteSpace(minerAddress))
@@ -112,8 +112,10 @@ namespace BlockChain_Colisiym.Services
                 return false;
             }
 
+            var totalFee = pendingTransactions.Sum(tx => tx.Fee);
             var blockTransactions = new List<Transaction>(pendingTransactions);
-            var coinBaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward);
+            // Create a coinbase transaction for the miner
+            var coinBaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward + totalFee);
             blockTransactions.Insert(0, coinBaseTransaction);
 
             AddBlock(blockTransactions, minerAddress.Trim(), checkBalances: checkBalances);
@@ -125,7 +127,7 @@ namespace BlockChain_Colisiym.Services
             string minerAddress,
             bool allowEmptyBlock = true,
             bool checkBalances = true,
-            bool fairSelection = true,
+            bool fairSelection = false,
             int? maxTransactionsOverride = null)
         {
             if (string.IsNullOrWhiteSpace(minerAddress))
@@ -145,8 +147,10 @@ namespace BlockChain_Colisiym.Services
                 return false;
             }
 
+            var totalFee = pendingTransactions.Sum(tx => tx.Fee);
             var blockTransactions = new List<Transaction>(pendingTransactions);
-            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward);
+            // Create a coinbase transaction for the miner
+            var coinbaseTransaction = Transaction.CreateCoinbaseTransaction(minerAddress.Trim(), _miningReward + totalFee);
             blockTransactions.Insert(0, coinbaseTransaction);
 
             await AddBlockAsync(blockTransactions, minerAddress.Trim(), checkBalances: checkBalances);

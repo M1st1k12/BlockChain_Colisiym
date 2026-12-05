@@ -25,7 +25,12 @@ namespace BlockChain_Colisiym.Services
 
         public Transaction CreateTransaction(string from, string to, decimal amount, Wallet wallet)
         {
-            var tx = new Transaction(from, to, amount, wallet.PublicKey);
+            return CreateTransaction(from, to, amount, 0, wallet);
+        }
+
+        public Transaction CreateTransaction(string from, string to, decimal amount, decimal fee, Wallet wallet)
+        {
+            var tx = new Transaction(from, to, amount, wallet.PublicKey, fee);
             tx.Signature = wallet.Sign(tx.GetDataToSign());
 
             var validationResult = ValidateTransaction(tx);
@@ -55,6 +60,10 @@ namespace BlockChain_Colisiym.Services
             {
                 return (false, "Transaction amount must be greater than zero.");
             }
+            if (transaction.Fee < 0)
+            {
+                return (false, "Transaction fee cannot be negative.");
+            }
             if (transaction.PublicKey == null || transaction.PublicKey.Length == 0)
             {
                 return (false, "Public key is required.");
@@ -78,7 +87,7 @@ namespace BlockChain_Colisiym.Services
             {
                 return (true, string.Empty); // Coinbase transactions are always valid in terms of balance
             }
-            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount, chain))
+            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount + transaction.Fee, chain))
             {
                 return (false, "Insufficient balance for the transaction.");
             }
@@ -97,7 +106,7 @@ namespace BlockChain_Colisiym.Services
             {
                 return (true, string.Empty); // Coinbase transactions are always valid in terms of balance
             }
-            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount, chain, mempool))
+            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount + transaction.Fee, chain, mempool))
             {
                 return (false, "Insufficient balance for the transaction.");
             }

@@ -44,10 +44,10 @@ namespace BlockChain_Colisiym.Models
             return (true, null);
         }
 
-        // Метод для получения определенного количества транзакций из мемпула без их удаления
+        // Метод для получения определенного количества транзакций из мемпула без их удаления (сначала с наибольшей комиссией)
         public List<Transaction> PeekTransactions(int max)
         {
-            return _transactions.Take(max).ToList();
+            return _transactions.OrderByDescending(order => order.Fee).Take(max).ToList();
         }
 
         // Справедливий вибір транзакцій (Round-Robin по відправниках)

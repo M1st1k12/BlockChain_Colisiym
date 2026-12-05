@@ -19,7 +19,7 @@ namespace BlockChain_Colisiym.Services
                 {
                     if (transaction.From == address)
                     {
-                        balance -= transaction.Amount; // Если адрес является отправителем, уменьшаем баланс на сумму транзакции
+                        balance -= transaction.Amount + transaction.Fee; // Если адрес является отправителем, уменьшаем баланс на сумму транзакции и комиссию
                     }
                     if (transaction.To == address)
                     {
@@ -45,7 +45,7 @@ namespace BlockChain_Colisiym.Services
             {
                 if (transaction.From == address)
                 {
-                    balance -= transaction.Amount; // Учитываем транзакции из мемпула, которые еще не добавлены в блокчейн
+                    balance -= transaction.Amount + transaction.Fee; // Учитываем транзакции и комиссии из мемпула, которые еще не добавлены в блокчейн
                 }
             }
             return balance >= amount; // Проверяем, достаточно ли баланса для совершения транзакции

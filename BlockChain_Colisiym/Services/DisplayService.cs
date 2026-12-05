@@ -43,7 +43,7 @@ namespace BlockChain_Colisiym.Services
             Console.WriteLine("Pending Transactions in Mempool:");
             foreach (var transaction in mempool)
             {
-                Console.WriteLine($"Transaction: From {transaction.From} To {transaction.To} Amount {transaction.Amount}");
+                Console.WriteLine($"Transaction: From {transaction.From} To {transaction.To} Amount {transaction.Amount} Fee {transaction.Fee}");
             }
         }
 
