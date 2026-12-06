@@ -13,8 +13,9 @@ namespace BlockChain_Colisiym.Services
         {
             //формируем строку из данных блока для хеширования
             //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.Data}{block.Author}{block.DifficultyMining}{block.Nonce}";
-            var stringTransactionRaw = string.Concat(block.Transactions.Select(t => t.ToRawString()));
-            var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{stringTransactionRaw}{block.Nonce}{block.DifficultyMining}";
+            //var stringTransactionRaw = string.Concat(block.Transactions.Select(t => t.ToRawString()));
+            //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{stringTransactionRaw}{block.Nonce}{block.DifficultyMining}";
+            var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.MerkleRoot}{block.Nonce}{block.DifficultyMining}";
             return ComputeHash(blockData);
         }
 
@@ -22,12 +23,13 @@ namespace BlockChain_Colisiym.Services
         public string ComputeBlockHash(Block block, int nonce)
         {
             //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.Data}{block.Author}{block.DifficultyMining}{nonce}";
-            var stringTransactionRaw = string.Concat(block.Transactions.Select(t => t.ToRawString()));
-            var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{stringTransactionRaw}{nonce}{block.DifficultyMining}";
+            //var stringTransactionRaw = string.Concat(block.Transactions.Select(t => t.ToRawString()));
+            //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{stringTransactionRaw}{nonce}{block.DifficultyMining}";
+            var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.MerkleRoot}{nonce}{block.DifficultyMining}";
             return ComputeHash(blockData);
         }
 
-        private string ComputeHash(string data)
+        public string ComputeHash(string data)
         {
             //используем SHA256 для вычисления хеша
             var bytes = Encoding.UTF8.GetBytes(data);

@@ -15,6 +15,7 @@ namespace BlockChain_Colisiym.Services
             {
                 Console.WriteLine($"Index: {block.Index}");
                 Console.WriteLine($"Hash: {block.Hash}");
+                Console.WriteLine($"MerkleRoot: {block.MerkleRoot}");
                 Console.WriteLine($"Author: {block.Author}");
                 Console.WriteLine("Transaction:");
                 foreach (var transaction in block.Transactions)

@@ -21,6 +21,7 @@ namespace BlockChain_Colisiym.Services
         private readonly MiningService _miningService;
         private readonly WalletService _walletService;
         private readonly BalanceService _balanceService;
+        private readonly MerkleService _merkleService;
         public Mempool Mempool { get; private set; }
         private readonly TransactionService _transactionService;
 
@@ -34,6 +35,7 @@ namespace BlockChain_Colisiym.Services
             this.Difficulty = difficulty;
             _miningService = new MiningService(_hashingService);
             _transactionService = new TransactionService();
+            _merkleService = new MerkleService();
             Mempool = new Mempool(_transactionService);
             _walletService = new WalletService();
             _balanceService = new BalanceService();
@@ -47,6 +49,7 @@ namespace BlockChain_Colisiym.Services
             _hashingService = new HashingService();
             this.TargetPrefix = targetPrefix;
             _miningService = new MiningService(_hashingService);
+            _merkleService = new MerkleService();
             AddGenesisBlock("Genesis Block");
         }
 
@@ -60,7 +63,8 @@ namespace BlockChain_Colisiym.Services
                 PreviousHash = "0",
                 TimeStamp = DateTime.Parse("2026-08-11"),
                 Author = "Colisiym",
-                DifficultyMining = 1
+                DifficultyMining = 1,
+                MerkleRoot = _merkleService.ComputeMerkleRoot(new List<Transaction>())
             };
            //_miningService.MineBlock(genesisBlock, 1);
            _miningService.MineBlockAsync(genesisBlock, 1).Wait();
@@ -184,6 +188,7 @@ namespace BlockChain_Colisiym.Services
             var transactionCopy = new List<Transaction>(transactions);
 
             var lastBlock = Chain[Chain.Count - 1];
+            var merkleRoot = _merkleService.ComputeMerkleRoot(transactionCopy);
             var newBlock = new Block
             {
                 Index = lastBlock.Index + 1,
@@ -191,7 +196,8 @@ namespace BlockChain_Colisiym.Services
                 PreviousHash = lastBlock.Hash,
                 TimeStamp = DateTime.Now,
                 Author = author,
-                DifficultyMining = _difficulty
+                DifficultyMining = _difficulty,
+                MerkleRoot = merkleRoot
             };
             //_miningService.MineBlock(newBlock, _difficulty);
             _miningService.MineBlockAsync(newBlock, _difficulty).Wait();
@@ -225,6 +231,7 @@ namespace BlockChain_Colisiym.Services
             var transactionCopy = new List<Transaction>(transactions);
 
             var lastBlock = Chain[Chain.Count - 1];
+            var merkleRoot = _merkleService.ComputeMerkleRoot(transactionCopy);
             var newBlock = new Block
             {
                 Index = lastBlock.Index + 1,
@@ -232,7 +239,8 @@ namespace BlockChain_Colisiym.Services
                 PreviousHash = lastBlock.Hash,
                 TimeStamp = DateTime.Now,
                 Author = author,
-                DifficultyMining = _difficulty
+                DifficultyMining = _difficulty,
+                MerkleRoot = merkleRoot
             };
             await _miningService.MineBlockAsync(newBlock, _difficulty);
             Chain.Add(newBlock);
@@ -262,6 +270,7 @@ namespace BlockChain_Colisiym.Services
             transactionCopy.Insert(0, coinbaseTransaction);
 
             var lastBlock = Chain[Chain.Count - 1];
+            var merkleRoot = _merkleService.ComputeMerkleRoot(transactionCopy);
             var newBlock = new Block
             {
                 Index = lastBlock.Index + 1,
@@ -269,7 +278,8 @@ namespace BlockChain_Colisiym.Services
                 PreviousHash = lastBlock.Hash,
                 TimeStamp = DateTime.Now,
                 Author = "Colisiym",
-                DifficultyMining = _difficulty
+                DifficultyMining = _difficulty,
+                MerkleRoot = merkleRoot
             };
 
             _miningService.MineBlockAsync(newBlock, _difficulty).Wait();
@@ -302,6 +312,7 @@ namespace BlockChain_Colisiym.Services
             transactionCopy.Insert(0, coinbaseTransaction);
 
             var lastBlock = Chain[Chain.Count - 1];
+            var merkleRoot = _merkleService.ComputeMerkleRoot(transactionCopy);
             var newBlock = new Block
             {
                 Index = lastBlock.Index + 1,
@@ -309,7 +320,8 @@ namespace BlockChain_Colisiym.Services
                 PreviousHash = lastBlock.Hash,
                 TimeStamp = DateTime.Now,
                 Author = "Colisiym",
-                DifficultyMining = _difficulty
+                DifficultyMining = _difficulty,
+                MerkleRoot = merkleRoot
             };
 
             await _miningService.MineBlockAsync(newBlock, _difficulty);
@@ -372,6 +384,10 @@ namespace BlockChain_Colisiym.Services
                     return false;
                 }
                 if (currentBlock.Hash.Substring(0, currentBlock.DifficultyMining) != new string('0', currentBlock.DifficultyMining))
+                {
+                    return false;
+                }
+                if (currentBlock.MerkleRoot != _merkleService.ComputeMerkleRoot(currentBlock.Transactions))
                 {
                     return false;
                 }

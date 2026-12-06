@@ -33,6 +33,9 @@ namespace BlockChain_Colisiym.Models
         // Длительность майнинга блока
         public decimal MiningDuration { get; set; }
 
+        // Корень дерева Меркла, который вычисляется на основе транзакций в блоке. Используется для проверки целостности транзакций.
+        public string MerkleRoot { get; set; }
+
         public int DifficultyMining { get; set; } 
 
     }
