@@ -32,5 +32,14 @@ namespace BlockChain_Colisiym.Models
             ecdsa.ImportECPrivateKey(PrivateKey, out _); // Считывание приватного ключа
             return ecdsa.SignData(data, HashAlgorithmName.SHA256);
         }
+
+        public WalletState ExportState()
+        {
+            return new WalletState(
+                Name,
+                Address,
+                PublicKey.ToArray(),
+                PrivateKey.ToArray());
+        }
     }
 }

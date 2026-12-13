@@ -13,11 +13,12 @@ namespace BlockChain_Colisiym.Services
         private readonly object _stateLock = new();
         private readonly int _initialDifficulty;
         private readonly string _genesisHash;
-        public readonly decimal _targetBlockTime = 2; 
+        public readonly decimal _targetBlockTime = 2;
         public readonly int _adjustEveryNBlocks = 3;
         private readonly decimal _miningReward = 50; // Reward for mining a block
         private readonly int maxTransactionsPerBlock = 5; // Maximum number of transactions per block
 
+        public event Action? StateChanged;
 
         public List<Block> Chain { get; set; }
         private readonly HashingService _hashingService;
@@ -202,8 +203,10 @@ namespace BlockChain_Colisiym.Services
                 }
 
                 AppendBlock(block);
-                return true;
             }
+
+            StateChanged?.Invoke();
+            return true;
         }
 
         public bool TryAddBlock(Block? block)
@@ -217,8 +220,10 @@ namespace BlockChain_Colisiym.Services
                 }
 
                 AppendBlock(block);
-                return true;
             }
+
+            StateChanged?.Invoke();
+            return true;
         }
 
         private void AppendBlock(Block block)
@@ -250,6 +255,12 @@ namespace BlockChain_Colisiym.Services
 
         public (bool isValid, string errorMessage) TryQueueTransaction(Transaction tx)
         {
+            if (string.IsNullOrWhiteSpace(tx.Id))
+            {
+                return (false, "Transaction ID is required.");
+            }
+
+            (bool isValid, string errorMessage) result;
             lock (_stateLock)
             {
                 if (tx.IsCoinbase || Chain.Any(block => block.Transactions.Any(confirmed => confirmed.Id == tx.Id)))
@@ -268,8 +279,15 @@ namespace BlockChain_Colisiym.Services
                     return (false, "Insufficient balance for the transaction.");
                 }
 
-                return Mempool.AddTransaction(tx);
+                result = Mempool.AddTransaction(tx);
             }
+
+            if (result.isValid)
+            {
+                StateChanged?.Invoke();
+            }
+
+            return result;
         }
 
         public decimal GetBalance(string address)
@@ -279,10 +297,16 @@ namespace BlockChain_Colisiym.Services
 
         public decimal GetAvailableBalance(string address)
         {
+            return GetWalletBalance(address).Available;
+        }
+
+        public (decimal Confirmed, decimal Reserved, decimal Available) GetWalletBalance(string address)
+        {
             lock (_stateLock)
             {
+                var confirmed = _balanceService.GetBalance(address, Chain);
                 var reserved = Mempool.Pending.Where(tx => tx.From == address).Sum(tx => tx.Amount + tx.Fee);
-                return _balanceService.GetBalance(address, Chain) - reserved;
+                return (confirmed, reserved, confirmed - reserved);
             }
         }
 
@@ -299,6 +323,61 @@ namespace BlockChain_Colisiym.Services
             lock (_stateLock)
             {
                 return Chain.ToList();
+            }
+        }
+
+        public (List<Block> Chain, List<Transaction> Pending) GetStateSnapshot()
+        {
+            lock (_stateLock)
+            {
+                return (Chain.ToList(), Mempool.Pending.ToList());
+            }
+        }
+
+        public bool TryRestoreState(
+            List<Block>? savedChain,
+            List<Transaction>? savedPending)
+        {
+            if (savedChain == null || savedPending == null)
+                return false;
+
+            lock (_stateLock)
+            {
+                if (!IsChainValid(savedChain))
+                    return false;
+
+                var confirmedIds = savedChain
+                    .SelectMany(block => block.Transactions)
+                    .Select(tx => tx.Id)
+                    .ToHashSet();
+
+                var restoredPool = new Mempool(_transactionService);
+                var accepted = new List<Transaction>();
+
+                foreach (var tx in savedPending)
+                {
+                    if (tx == null || tx.IsCoinbase ||
+                        string.IsNullOrWhiteSpace(tx.Id) ||
+                        confirmedIds.Contains(tx.Id))
+                    {
+                        continue;
+                    }
+
+                    if (!_transactionService.ValidateTransaction(tx).isValid ||
+                        !_balanceService.HasSufficientBalance(
+                            tx.From, tx.Amount + tx.Fee, savedChain, accepted))
+                    {
+                        continue;
+                    }
+
+                    if (restoredPool.AddTransaction(tx).isValid)
+                        accepted.Add(tx);
+                }
+
+                Chain = savedChain.ToList();
+                Mempool = restoredPool;
+                Difficulty = GetNextDifficulty(Chain);
+                return true;
             }
         }
 
@@ -389,9 +468,10 @@ namespace BlockChain_Colisiym.Services
                 {
                     Mempool.AddTransaction(tx);
                 }
-
-                return true;
             }
+
+            StateChanged?.Invoke();
+            return true;
         }
 
         public bool IsChainValid(List<Block>? chain)
@@ -523,20 +603,71 @@ namespace BlockChain_Colisiym.Services
             }
         }
 
-        // Поиск транзакции по Id
-        public void SearchTransactionById(string id)
+        public TransactionLookup FindTransaction(string id)
         {
-            foreach (var block in GetChainSnapshot())
+            var (chain, pending) = GetStateSnapshot();
+            foreach (var block in chain)
             {
-                var tx = block.Transactions.FirstOrDefault(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                var tx = block.Transactions.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
                 if (tx != null)
                 {
-                    Console.WriteLine($"Transaction found in Block #{block.Index}:");
-                    Console.WriteLine(tx);
-                    return;
+                    return new TransactionLookup(tx, block, chain[^1].Index - block.Index + 1);
                 }
             }
-            Console.WriteLine($"Transaction with Id '{id}' not found.");
+
+            var pendingTx = pending.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+            return new TransactionLookup(pendingTx, null, 0);
+        }
+
+        public void SearchTransactionById(string id)
+        {
+            var result = FindTransaction(id);
+            if (result.Transaction == null)
+            {
+                Console.WriteLine($"Transaction with Id '{id}' not found.");
+                return;
+            }
+
+            Console.WriteLine(result.Transaction);
+            Console.WriteLine($"Status: {result.Status}");
+            Console.WriteLine(result.Block != null ? $"Block: #{result.Block.Index}" : "Block: none");
+            Console.WriteLine($"Confirmations: {result.Confirmations}");
+        }
+
+        public MerkleProofResponse GetTransactionProof(string id)
+        {
+            var result = FindTransaction(id);
+            var proof = result.Transaction != null && result.Block != null
+                ? _merkleService.CreateProof(result.Block, result.Block.Transactions.IndexOf(result.Transaction))
+                : null;
+            return new MerkleProofResponse(result.Status, proof);
+        }
+
+        public MerkleProofVerification VerifyTransactionProof(string requestedId, MerkleProof? proof)
+        {
+            if (proof?.Transaction == null || string.IsNullOrWhiteSpace(proof.BlockHash) ||
+                !string.Equals(proof.Transaction.Id, requestedId, StringComparison.OrdinalIgnoreCase))
+            {
+                return MerkleProofVerification.InvalidProof;
+            }
+
+            var chain = GetChainSnapshot();
+            var block = chain.FirstOrDefault(candidate => candidate.Hash == proof.BlockHash);
+            if (block == null)
+            {
+                return MerkleProofVerification.BlockNotFound;
+            }
+
+            if (!IsChainValid(chain))
+            {
+                return MerkleProofVerification.InvalidLocalChain;
+            }
+
+            return proof.BlockIndex == block.Index &&
+                _merkleService.VerifyProof(proof, block.MerkleRoot, block.Transactions.Count) &&
+                _transactionService.ValidateTransaction(proof.Transaction).isValid
+                ? MerkleProofVerification.Valid
+                : MerkleProofVerification.InvalidProof;
         }
 
         // Поиск транзакций по пользователю (1 - все, 2 - только отправленные, 3 - только полученные)

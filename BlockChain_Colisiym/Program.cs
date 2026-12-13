@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using BlockChain_Colisiym.Models;
 using BlockChain_Colisiym.Services;
@@ -218,44 +219,139 @@ var blockChainService = new BlockChain();
 var transactionService = new TransactionService();
 
 int localPort = 0;
-var peerPorts = new HashSet<int>();
-if (args.Length != 0 && !TryReadPorts())
+var knownPeers = new List<PeerState>();
+if (args.Length != 0 && !TryReadNetworkArguments())
 {
-    Console.Error.WriteLine("Usage: BlockChain_Colisiym [local-port peer-port [peer-port ...]].");
+    Console.Error.WriteLine("Usage: BlockChain_Colisiym [local-port [peer-ip:port or peer-port ...]].");
     Environment.ExitCode = 1;
     return;
 }
 
-bool TryReadPorts()
+bool TryReadNetworkArguments()
 {
-    if (args.Length < 2 || !int.TryParse(args[0], out localPort) || localPort is < 1 or > 65535)
+    if (!int.TryParse(args[0], out localPort) || localPort is < 1 or > 65535)
     {
         return false;
     }
 
     foreach (var argument in args.Skip(1))
     {
-        if (!int.TryParse(argument, out int port) || port is < 1 or > 65535 || port == localPort)
+        if (int.TryParse(argument, out int port))
+        {
+            if (port is < 1 or > 65535 || port == localPort)
+            {
+                return false;
+            }
+            knownPeers.Add(new PeerState("127.0.0.1", port));
+        }
+        else if (IPEndPoint.TryParse(argument, out var endpoint) && endpoint.Port > 0)
+        {
+            knownPeers.Add(new PeerState(endpoint.Address.ToString(), endpoint.Port));
+        }
+        else
         {
             return false;
         }
-        peerPorts.Add(port);
     }
 
     return true;
 }
+var walletService = new WalletService();
+NodeStateStore stateStore;
+List<Wallet> wallets;
+Wallet activeWallet;
 
+try
+{
+    var dataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "BlockChain_Colisiym",
+        localPort == 0 ? "standalone" : $"node-{localPort}");
+
+    stateStore = new NodeStateStore(dataDirectory);
+    var saved = stateStore.Load();
+
+    if (saved == null)
+    {
+        wallets = new List<Wallet>
+        {
+            walletService.CreateWallet("Bob"),
+            walletService.CreateWallet("Alice"),
+            walletService.CreateWallet("Charlie")
+        };
+        activeWallet = wallets[1];
+    }
+    else
+    {
+        if (saved.Wallets == null || saved.Peers == null)
+            throw new InvalidDataException("Wallet or peer data is missing.");
+
+        wallets = saved.Wallets.Select(walletService.RestoreWallet).ToList();
+
+        activeWallet = wallets.FirstOrDefault(wallet => wallet.Address == saved.ActiveWalletAddress)
+            ?? throw new InvalidDataException("The saved active wallet was not found.");
+
+        if (saved.Peers.Any(peer => peer == null ||
+                string.IsNullOrWhiteSpace(peer.Host) ||
+                peer.Port is < 1 or > 65535))
+        {
+            throw new InvalidDataException("Saved peer data is invalid.");
+        }
+
+        if (!blockChainService.TryRestoreState(saved.Chain, saved.Pending))
+            throw new InvalidDataException("Saved blockchain state is invalid.");
+
+        knownPeers.AddRange(saved.Peers);
+    }
+}
+catch (Exception exception) when (
+    exception is IOException or InvalidDataException or UnauthorizedAccessException or
+        System.Text.Json.JsonException or
+        System.Security.Cryptography.CryptographicException)
+{
+    Console.Error.WriteLine($"Could not load node state: {exception.Message}");
+    Environment.ExitCode = 1;
+    return;
+}
+
+var saveLock = new object();
 await using var p2p = localPort == 0 ? null : new P2pService(blockChainService, localPort);
+
+void SaveNodeState()
+{
+    lock (saveLock)
+    {
+        try
+        {
+            var (chain, pending) = blockChainService.GetStateSnapshot();
+
+            stateStore.Save(new NodeState(
+                chain,
+                pending,
+                wallets.Select(wallet => wallet.ExportState()).ToList(),
+                activeWallet.Address,
+                p2p?.GetPeers().ToList() ?? knownPeers.Distinct().ToList()));
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Could not save node state: {exception.Message}");
+        }
+    }
+}
+
+blockChainService.StateChanged += SaveNodeState;
 if (p2p != null)
 {
     try
     {
-        foreach (var port in peerPorts)
+        foreach (var peer in knownPeers)
         {
-            p2p.AddPeer("127.0.0.1", port);
+            p2p.AddPeer(peer.Host, peer.Port);
         }
+        p2p.PeersChanged += SaveNodeState;
         p2p.StartListening();
-        Console.WriteLine($"P2P listening on 127.0.0.1:{localPort}; peer ports: {string.Join(", ", peerPorts)}.");
+        Console.WriteLine($"P2P listening on port {localPort}.");
     }
     catch (SocketException exception)
     {
@@ -264,43 +360,83 @@ if (p2p != null)
         return;
     }
 }
-
-var walletService = new WalletService();
-
-var bobwallet = walletService.CreateWallet("Bob");
-var alicewallet = walletService.CreateWallet("Alice");
-var charliewallet = walletService.CreateWallet("Charlie");
-
-Wallet SelectWallet(string prompt)
+SaveNodeState();
+if (p2p != null && p2p.GetPeers().Length > 0)
 {
-    Console.WriteLine(prompt);
-    Console.WriteLine($"1. Alice ({alicewallet.Address}) - Balance: {blockChainService.GetAvailableBalance(alicewallet.Address)}");
-    Console.WriteLine($"2. Bob ({bobwallet.Address}) - Balance: {blockChainService.GetAvailableBalance(bobwallet.Address)}");
-    Console.WriteLine($"3. Charlie ({charliewallet.Address}) - Balance: {blockChainService.GetAvailableBalance(charliewallet.Address)}");
-    Console.Write("Select: ");
-    var choice = Console.ReadLine();
-    return choice switch
+    await p2p.JoinNetworkAsync();
+    Console.WriteLine($"Network discovery finished. Known peers: {p2p.GetPeers().Length}.");
+}
+
+void DisplayWallets()
+{
+    for (int i = 0; i < wallets.Count; i++)
     {
-        "2" => bobwallet,
-        "3" => charliewallet,
-        _ => alicewallet
-    };
+        var wallet = wallets[i];
+        var (confirmed, reserved, available) = blockChainService.GetWalletBalance(wallet.Address);
+        var marker = wallet == activeWallet ? " [active]" : "";
+        Console.WriteLine($"{i + 1}. {wallet.Name} ({wallet.Address}){marker}");
+        Console.WriteLine($"   Confirmed: {confirmed} | Reserved: {reserved} | Available: {available}");
+    }
+}
+
+void DisplayMerkleProof(string transactionId, MerkleProofResponse response)
+{
+    switch (response.Status)
+    {
+        case TransactionStatus.NotFound:
+            Console.WriteLine("Transaction not found.");
+            return;
+        case TransactionStatus.Pending:
+            Console.WriteLine("Transaction is in the mempool. A proof is available after confirmation.");
+            return;
+    }
+
+    var verification = blockChainService.VerifyTransactionProof(transactionId, response.Proof);
+    if (verification != MerkleProofVerification.Valid || response.Proof is not { } proof)
+    {
+        Console.WriteLine(verification switch
+        {
+            MerkleProofVerification.BlockNotFound => "Proof block is missing from the local chain. Sync the chain and retry.",
+            MerkleProofVerification.InvalidLocalChain => "The local chain is invalid. The proof could not be verified.",
+            _ => "Invalid Merkle proof."
+        });
+        return;
+    }
+
+    Console.WriteLine($"Merkle proof verified against local block #{proof.BlockIndex} ({proof.BlockHash}).");
+    Console.WriteLine($"Transaction: {proof.Transaction.Id}");
+    if (proof.Steps.Count == 0)
+    {
+        Console.WriteLine("No sibling hashes. The transaction is the sole leaf.");
+    }
+    foreach (var step in proof.Steps)
+    {
+        var side = step.IsLeft ? "Left" : "Right";
+        Console.WriteLine($"{side} sibling: {step.Hash}");
+    }
 }
 
 while (true)
 {
     Console.WriteLine();
+    Console.WriteLine($"Active wallet: {activeWallet.Name} ({activeWallet.Address})");
     Console.WriteLine("Select an option:");
     Console.WriteLine("1. Mine Block");
     Console.WriteLine("2. Add Transaction");
     Console.WriteLine("3. Display Chain");
     Console.WriteLine("4. Display Transactions");
     Console.WriteLine("5. Validate Chain");
-    Console.WriteLine("6. Display Wallet Balances");
+    Console.WriteLine("6. List Wallets and Balances");
     Console.WriteLine("7. Address & Key Validation Demo");
     Console.WriteLine("8. Economy Audit");
     Console.WriteLine("9. Check Peers");
-    Console.WriteLine("10. Sync Chain");
+    Console.WriteLine("10. Sync Chain and Mempool");
+    Console.WriteLine("11. Create Wallet");
+    Console.WriteLine("12. Select Active Wallet");
+    Console.WriteLine("13. Join Network");
+    Console.WriteLine("14. Find Transaction");
+    Console.WriteLine("15. Show Local Merkle Proof");
+    Console.WriteLine("16. Request and Verify Merkle Proof");
     Console.WriteLine("0. Exit");
 
     var enter = Console.ReadLine();
@@ -308,7 +444,7 @@ while (true)
     switch (enter)
     {
         case "1":
-            var miner = SelectWallet("Who will mine the block (+50 coins + fees)?");
+            var miner = activeWallet;
             try
             {
                 var block = await blockChainService.MineNextBlockAsync(miner.Address);
@@ -322,7 +458,7 @@ while (true)
                 if (p2p != null)
                 {
                     var sent = await p2p.SendBroadcastAsync(NetworkMessage.BlockType, block);
-                    Console.WriteLine($"Sent block #{block.Index} to {sent} of {peerPorts.Count} configured peers.");
+                    Console.WriteLine($"Sent block #{block.Index} to {sent} peer(s).");
                 }
             }
             catch (Exception ex)
@@ -331,35 +467,48 @@ while (true)
             }
             break;
         case "2":
-            //blockChainService.Mempool.AddTransaction(transactionService.CreateTransaction(alicewallet.Address, bobwallet.Address, 10, 1, alicewallet));
-            var sender = SelectWallet("From:");
-            var receiver = SelectWallet(" To:");
-            Console.Write("Enter Amount: ");
-            if (decimal.TryParse(Console.ReadLine(), out decimal amount))
+            var sender = activeWallet;
+            Console.Write("Recipient address: ");
+            var recipient = Console.ReadLine()?.Trim().ToLowerInvariant();
+            if (recipient == null || !WalletService.IsValidAddress(recipient))
             {
-                Console.Write("Enter Fee: ");
-                if (!decimal.TryParse(Console.ReadLine(), out decimal fee))
+                Console.WriteLine("Invalid recipient address.");
+                break;
+            }
+
+            Console.Write("Enter Amount: ");
+            if (!decimal.TryParse(Console.ReadLine(), out decimal amount) || amount <= 0)
+            {
+                Console.WriteLine("Enter an amount greater than zero.");
+                break;
+            }
+
+            Console.Write("Enter Fee: ");
+            if (!decimal.TryParse(Console.ReadLine(), out decimal fee) || fee < 0)
+            {
+                Console.WriteLine("Enter a nonnegative fee.");
+                break;
+            }
+
+            try
+            {
+                var tx = transactionService.CreateTransaction(sender.Address, recipient, amount, fee, sender);
+                var addResult = blockChainService.TryQueueTransaction(tx);
+                if (!addResult.isValid)
                 {
-                    fee = 0;
+                    Console.WriteLine($"Error: {addResult.errorMessage}");
+                    break;
                 }
 
-                try
+                Console.WriteLine($"Transaction added to Mempool: {sender.Name} -> {recipient} (Amount: {amount}, Fee: {fee})");
+                if (p2p != null)
                 {
-                    var tx = transactionService.CreateTransaction(sender.Address, receiver.Address, amount, fee, sender);
-                    var addResult = blockChainService.TryQueueTransaction(tx);
-                    if (!addResult.isValid)
-                    {
-                        Console.WriteLine($"Error: {addResult.errorMessage}");
-                    }
-                    else
-                    {
-                        Console.WriteLine($"Transaction added to Mempool: {sender.Name} -> {receiver.Name} (Amount: {amount}, Fee: {fee})");
-                    }
+                    await p2p.SendBroadcastAsync(NetworkMessage.TransactionType, tx);
                 }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error: {ex.Message}");
-                }
+            }
+            catch (ArgumentException exception)
+            {
+                Console.WriteLine($"Error: {exception.Message}");
             }
             break;
         case "3":
@@ -373,35 +522,40 @@ while (true)
             Console.WriteLine($"Is chain valid? {isValid}");
             break;
         case "6":
-            Console.WriteLine("Wallet Balances:");
-            Console.WriteLine($"Bob ({bobwallet.Address}): {blockChainService.GetBalance(bobwallet.Address)}");
-            Console.WriteLine($"Alice ({alicewallet.Address}): {blockChainService.GetBalance(alicewallet.Address)}");
-            Console.WriteLine($"Charlie ({charliewallet.Address}): {blockChainService.GetBalance(charliewallet.Address)}");
+            DisplayWallets();
             break;
         case "7":
+            var demoSender = activeWallet;
+            var demoRecipient = wallets.FirstOrDefault(wallet => wallet.Address != demoSender.Address);
+            if (demoRecipient == null)
+            {
+                Console.WriteLine("Create a second wallet to run the signature demo.");
+                break;
+            }
+
             var validTransaction = transactionService.CreateTransaction(
-                alicewallet.Address,
-                bobwallet.Address,
+                demoSender.Address,
+                demoRecipient.Address,
                 50,
                 0,
-                alicewallet);
+                demoSender);
             var validTransactionResult =
                 transactionService.ValidateTransaction(validTransaction);
 
-            Console.WriteLine("Valid transaction: Alice -> Bob, signed by Alice.");
+            Console.WriteLine($"Valid transaction: {demoSender.Name} -> {demoRecipient.Name}, signed by {demoSender.Name}.");
             Console.WriteLine($"Accepted? {validTransactionResult.isValid}");
 
             var forgedTransaction = new Transaction(
-                alicewallet.Address,
-                bobwallet.Address,
+                demoSender.Address,
+                demoRecipient.Address,
                 50,
-                bobwallet.PublicKey,
+                demoRecipient.PublicKey,
                 0);
 
             forgedTransaction.Signature =
-                bobwallet.Sign(forgedTransaction.GetDataToSign());
+                demoRecipient.Sign(forgedTransaction.GetDataToSign());
 
-            Console.WriteLine("Invalid transaction: Alice -> Bob, signed by Bob.");
+            Console.WriteLine($"Invalid transaction: {demoSender.Name} -> {demoRecipient.Name}, signed by {demoRecipient.Name}.");
             var forgedValidation =
                 transactionService.ValidateTransaction(forgedTransaction);
 
@@ -412,7 +566,7 @@ while (true)
             {
                 await blockChainService.AddBlockAsync(
                     new List<Transaction> { forgedTransaction },
-                    alicewallet.Address);
+                    demoSender.Address);
                 Console.WriteLine("The forged transaction was added. This should not happen.");
             }
             catch (ArgumentException exception)
@@ -423,7 +577,7 @@ while (true)
             blockChainService.AuditBlockchain();
             break;
         case "8":
-            blockChainService.EconomyAudit(new List<Wallet> { alicewallet, bobwallet, charliewallet });
+            blockChainService.EconomyAudit(wallets);
             break;
         case "9":
             if (p2p == null)
@@ -446,7 +600,122 @@ while (true)
             }
 
             var updated = await p2p.SyncChainAsync();
+            await p2p.SyncMempoolAsync();
             Console.WriteLine(updated ? "Chain synchronized." : "No valid chain with more proof of work received.");
+            break;
+        case "11":
+            Console.Write("Wallet name: ");
+            var name = Console.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                Console.WriteLine("Wallet name is required.");
+                break;
+            }
+
+            var newWallet = walletService.CreateWallet(name);
+            lock (saveLock)
+            {
+                wallets.Add(newWallet);
+            }
+
+            SaveNodeState();
+            Console.WriteLine($"Created wallet {newWallet.Name} ({newWallet.Address}).");
+            break;
+        case "12":
+            DisplayWallets();
+            Console.Write("Wallet number: ");
+            if (!int.TryParse(Console.ReadLine(), out int walletNumber) ||
+                walletNumber < 1 || walletNumber > wallets.Count)
+            {
+                Console.WriteLine("Invalid wallet number.");
+                break;
+            }
+
+            lock (saveLock)
+            {
+                activeWallet = wallets[walletNumber - 1];
+            }
+
+            SaveNodeState();
+            Console.WriteLine($"Selected wallet {activeWallet.Name} ({activeWallet.Address}).");
+            break;
+        case "13":
+            if (p2p == null)
+            {
+                Console.WriteLine("Start with a local port to join the network.");
+                break;
+            }
+
+            Console.Write("Seed peer IP:port (Enter to refresh known peers): ");
+            var seed = Console.ReadLine();
+            if (!string.IsNullOrWhiteSpace(seed))
+            {
+                if (!IPEndPoint.TryParse(seed.Trim(), out var endpoint) || endpoint.Port == 0)
+                {
+                    Console.WriteLine("Invalid peer endpoint.");
+                    break;
+                }
+
+                if (!p2p.AddPeer(endpoint.Address.ToString(), endpoint.Port))
+                {
+                    Console.WriteLine("Peer is already known or is a local or unspecified endpoint.");
+                    break;
+                }
+            }
+
+            await p2p.JoinNetworkAsync();
+            Console.WriteLine($"Network discovery finished. Known peers: {p2p.GetPeers().Length}.");
+            break;
+        case "14":
+        case "15":
+        case "16":
+            Console.Write("Transaction ID: ");
+            var transactionId = Console.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(transactionId))
+            {
+                Console.WriteLine("Transaction ID is required.");
+                break;
+            }
+
+            if (enter == "14")
+            {
+                blockChainService.SearchTransactionById(transactionId);
+                break;
+            }
+
+            if (enter == "15")
+            {
+                DisplayMerkleProof(transactionId, blockChainService.GetTransactionProof(transactionId));
+                break;
+            }
+
+            var proofPeers = p2p?.GetPeers();
+            if (p2p == null || proofPeers == null || proofPeers.Length == 0)
+            {
+                Console.WriteLine("Join the network before requesting a proof from a peer.");
+                break;
+            }
+
+            for (int i = 0; i < proofPeers.Length; i++)
+            {
+                Console.WriteLine($"{i + 1}. {proofPeers[i].Host}:{proofPeers[i].Port}");
+            }
+            Console.Write("Peer number: ");
+            if (!int.TryParse(Console.ReadLine(), out int proofPeerNumber) ||
+                proofPeerNumber < 1 || proofPeerNumber > proofPeers.Length)
+            {
+                Console.WriteLine("Invalid peer number.");
+                break;
+            }
+
+            var response = await p2p.RequestMerkleProofAsync(transactionId, proofPeers[proofPeerNumber - 1]);
+            if (response == null)
+            {
+                Console.WriteLine("No Merkle proof response received.");
+                break;
+            }
+
+            DisplayMerkleProof(transactionId, response);
             break;
         //case "6_old":
         //    for (int i = 0; i < 20; i++)

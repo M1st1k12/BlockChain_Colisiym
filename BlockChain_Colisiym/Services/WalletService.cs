@@ -21,6 +21,33 @@ namespace BlockChain_Colisiym.Services
             return new Wallet(name, address, publicKey, privateKey);
         }
 
+        public Wallet RestoreWallet(WalletState state)
+        {
+            if (state is null ||
+                string.IsNullOrWhiteSpace(state.Name) ||
+                string.IsNullOrWhiteSpace(state.Address) ||
+                state.PublicKey is not { Length: > 0 } ||
+                state.PrivateKey is not { Length: > 0 })
+            {
+                throw new InvalidDataException("Wallet data is incomplete.");
+            }
+
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportECPrivateKey(state.PrivateKey, out int bytesRead);
+
+            byte[] publicKey = ecdsa.ExportSubjectPublicKeyInfo();
+            string address = GetAddress(publicKey);
+
+            if (bytesRead != state.PrivateKey.Length ||
+                !publicKey.AsSpan().SequenceEqual(state.PublicKey) ||
+                address != state.Address)
+            {
+                throw new InvalidDataException("Wallet keys and address do not match.");
+            }
+
+            return new Wallet(state.Name, address, publicKey, state.PrivateKey.ToArray());
+        }
+
         public string GetAddress(byte[] publicKey)
         {
             byte[] hash = SHA256.Create().ComputeHash(publicKey);
