@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using BlockChain_Colisiym.Models;
 using BlockChain_Colisiym.Services;
 
@@ -215,7 +216,54 @@ var displayService = new DisplayService();
 var blockChainService = new BlockChain();
 //var tempListTransaction = new List<Transaction>();
 var transactionService = new TransactionService();
-var balanceService = new BalanceService();
+
+int localPort = 0;
+var peerPorts = new HashSet<int>();
+if (args.Length != 0 && !TryReadPorts())
+{
+    Console.Error.WriteLine("Usage: BlockChain_Colisiym [local-port peer-port [peer-port ...]].");
+    Environment.ExitCode = 1;
+    return;
+}
+
+bool TryReadPorts()
+{
+    if (args.Length < 2 || !int.TryParse(args[0], out localPort) || localPort is < 1 or > 65535)
+    {
+        return false;
+    }
+
+    foreach (var argument in args.Skip(1))
+    {
+        if (!int.TryParse(argument, out int port) || port is < 1 or > 65535 || port == localPort)
+        {
+            return false;
+        }
+        peerPorts.Add(port);
+    }
+
+    return true;
+}
+
+await using var p2p = localPort == 0 ? null : new P2pService(blockChainService, localPort);
+if (p2p != null)
+{
+    try
+    {
+        foreach (var port in peerPorts)
+        {
+            p2p.AddPeer("127.0.0.1", port);
+        }
+        p2p.StartListening();
+        Console.WriteLine($"P2P listening on 127.0.0.1:{localPort}; peer ports: {string.Join(", ", peerPorts)}.");
+    }
+    catch (SocketException exception)
+    {
+        Console.Error.WriteLine($"Could not start P2P listener: {exception.Message}");
+        Environment.ExitCode = 1;
+        return;
+    }
+}
 
 var walletService = new WalletService();
 
@@ -223,22 +271,12 @@ var bobwallet = walletService.CreateWallet("Bob");
 var alicewallet = walletService.CreateWallet("Alice");
 var charliewallet = walletService.CreateWallet("Charlie");
 
-decimal GetAvailableBalance(string address)
-{
-    var balance = balanceService.GetBalance(address, blockChainService.Chain);
-    foreach (var tx in blockChainService.Mempool.Pending)
-    {
-        if (tx.From == address) balance -= tx.Amount + tx.Fee;
-    }
-    return balance;
-}
-
 Wallet SelectWallet(string prompt)
 {
     Console.WriteLine(prompt);
-    Console.WriteLine($"1. Alice ({alicewallet.Address}) - Balance: {GetAvailableBalance(alicewallet.Address)}");
-    Console.WriteLine($"2. Bob ({bobwallet.Address}) - Balance: {GetAvailableBalance(bobwallet.Address)}");
-    Console.WriteLine($"3. Charlie ({charliewallet.Address}) - Balance: {GetAvailableBalance(charliewallet.Address)}");
+    Console.WriteLine($"1. Alice ({alicewallet.Address}) - Balance: {blockChainService.GetAvailableBalance(alicewallet.Address)}");
+    Console.WriteLine($"2. Bob ({bobwallet.Address}) - Balance: {blockChainService.GetAvailableBalance(bobwallet.Address)}");
+    Console.WriteLine($"3. Charlie ({charliewallet.Address}) - Balance: {blockChainService.GetAvailableBalance(charliewallet.Address)}");
     Console.Write("Select: ");
     var choice = Console.ReadLine();
     return choice switch
@@ -251,6 +289,7 @@ Wallet SelectWallet(string prompt)
 
 while (true)
 {
+    Console.WriteLine();
     Console.WriteLine("Select an option:");
     Console.WriteLine("1. Mine Block");
     Console.WriteLine("2. Add Transaction");
@@ -258,22 +297,32 @@ while (true)
     Console.WriteLine("4. Display Transactions");
     Console.WriteLine("5. Validate Chain");
     Console.WriteLine("6. Display Wallet Balances");
+    Console.WriteLine("7. Address & Key Validation Demo");
+    Console.WriteLine("8. Economy Audit");
+    Console.WriteLine("9. Check Peers");
+    Console.WriteLine("10. Sync Chain");
     Console.WriteLine("0. Exit");
 
     var enter = Console.ReadLine();
-    try { Console.Clear(); } catch { }
+    Console.WriteLine();
     switch (enter)
     {
         case "1":
             var miner = SelectWallet("Who will mine the block (+50 coins + fees)?");
             try
             {
-                var mined = await blockChainService.MineBlockAsync(miner.Address);
-                if (mined)
+                var block = await blockChainService.MineNextBlockAsync(miner.Address);
+                if (block == null)
                 {
-                    var coinbase = blockChainService.Chain.Last().Transactions.FirstOrDefault(t => t.IsCoinbase);
-                    var reward = coinbase?.Amount ?? 50;
-                    Console.WriteLine($"Block mined! {miner.Name} received {reward} coins.");
+                    Console.WriteLine("Mining stopped because a peer block advanced the chain. Try again.");
+                    break;
+                }
+
+                Console.WriteLine($"Block mined! {miner.Name} received {block.Transactions[0].Amount} coins.");
+                if (p2p != null)
+                {
+                    var sent = await p2p.SendBroadcastAsync(NetworkMessage.BlockType, block);
+                    Console.WriteLine($"Sent block #{block.Index} to {sent} of {peerPorts.Count} configured peers.");
                 }
             }
             catch (Exception ex)
@@ -297,22 +346,14 @@ while (true)
                 try
                 {
                     var tx = transactionService.CreateTransaction(sender.Address, receiver.Address, amount, fee, sender);
-                    var balanceCheck = transactionService.ValidateBalance(tx, blockChainService.Chain, blockChainService.Mempool.Pending.ToList());
-                    if (!balanceCheck.isValid)
+                    var addResult = blockChainService.TryQueueTransaction(tx);
+                    if (!addResult.isValid)
                     {
-                        Console.WriteLine($"Error: {balanceCheck.errorMessage}");
+                        Console.WriteLine($"Error: {addResult.errorMessage}");
                     }
                     else
                     {
-                        var addResult = blockChainService.Mempool.AddTransaction(tx);
-                        if (!addResult.isValid)
-                        {
-                            Console.WriteLine($"Error: {addResult.errorMessage}");
-                        }
-                        else
-                        {
-                            Console.WriteLine($"Transaction added to Mempool: {sender.Name} -> {receiver.Name} (Amount: {amount}, Fee: {fee})");
-                        }
+                        Console.WriteLine($"Transaction added to Mempool: {sender.Name} -> {receiver.Name} (Amount: {amount}, Fee: {fee})");
                     }
                 }
                 catch (Exception ex)
@@ -325,7 +366,7 @@ while (true)
             displayService.DisplayChain(blockChainService);
             break;
         case "4":
-            displayService.DisplayMempool(blockChainService.Mempool.Pending.ToList());
+            displayService.DisplayMempool(blockChainService.GetPendingTransactions());
             break;
         case "5":
             var isValid = blockChainService.IsValid();
@@ -333,9 +374,79 @@ while (true)
             break;
         case "6":
             Console.WriteLine("Wallet Balances:");
-            Console.WriteLine($"Bob ({bobwallet.Address}): {balanceService.GetBalance(bobwallet.Address, blockChainService.Chain)}");
-            Console.WriteLine($"Alice ({alicewallet.Address}): {balanceService.GetBalance(alicewallet.Address, blockChainService.Chain)}");
-            Console.WriteLine($"Charlie ({charliewallet.Address}): {balanceService.GetBalance(charliewallet.Address, blockChainService.Chain)}");
+            Console.WriteLine($"Bob ({bobwallet.Address}): {blockChainService.GetBalance(bobwallet.Address)}");
+            Console.WriteLine($"Alice ({alicewallet.Address}): {blockChainService.GetBalance(alicewallet.Address)}");
+            Console.WriteLine($"Charlie ({charliewallet.Address}): {blockChainService.GetBalance(charliewallet.Address)}");
+            break;
+        case "7":
+            var validTransaction = transactionService.CreateTransaction(
+                alicewallet.Address,
+                bobwallet.Address,
+                50,
+                0,
+                alicewallet);
+            var validTransactionResult =
+                transactionService.ValidateTransaction(validTransaction);
+
+            Console.WriteLine("Valid transaction: Alice -> Bob, signed by Alice.");
+            Console.WriteLine($"Accepted? {validTransactionResult.isValid}");
+
+            var forgedTransaction = new Transaction(
+                alicewallet.Address,
+                bobwallet.Address,
+                50,
+                bobwallet.PublicKey,
+                0);
+
+            forgedTransaction.Signature =
+                bobwallet.Sign(forgedTransaction.GetDataToSign());
+
+            Console.WriteLine("Invalid transaction: Alice -> Bob, signed by Bob.");
+            var forgedValidation =
+                transactionService.ValidateTransaction(forgedTransaction);
+
+            Console.WriteLine($"Accepted? {forgedValidation.isValid}");
+            Console.WriteLine($"Reason: {forgedValidation.errorMessage}");
+
+            try
+            {
+                await blockChainService.AddBlockAsync(
+                    new List<Transaction> { forgedTransaction },
+                    alicewallet.Address);
+                Console.WriteLine("The forged transaction was added. This should not happen.");
+            }
+            catch (ArgumentException exception)
+            {
+                Console.WriteLine($"Blockchain rejected forged transaction: {exception.Message}");
+            }
+
+            blockChainService.AuditBlockchain();
+            break;
+        case "8":
+            blockChainService.EconomyAudit(new List<Wallet> { alicewallet, bobwallet, charliewallet });
+            break;
+        case "9":
+            if (p2p == null)
+            {
+                Console.WriteLine("No peers configured. Start with a local port and one or more peer ports.");
+                break;
+            }
+
+            foreach (var (host, port, roundTripMs) in await p2p.CheckPeersAsync())
+            {
+                var status = roundTripMs.HasValue ? $"ONLINE ({roundTripMs.Value:F1} ms)" : "OFFLINE";
+                Console.WriteLine($"{host}:{port} {status}");
+            }
+            break;
+        case "10":
+            if (p2p == null)
+            {
+                Console.WriteLine("No peers configured. Start with a local port and one or more peer ports.");
+                break;
+            }
+
+            var updated = await p2p.SyncChainAsync();
+            Console.WriteLine(updated ? "Chain synchronized." : "No valid chain with more proof of work received.");
             break;
         //case "6_old":
         //    for (int i = 0; i < 20; i++)
@@ -373,6 +484,7 @@ while (true)
         //case "32":
         //    ...
         case "0":
+        case null:
             return;
         default:
             Console.WriteLine("Invalid option. Please try again.");

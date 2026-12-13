@@ -19,10 +19,10 @@ namespace BlockChain_Colisiym.Models
         public DateTime Timestamp { get; set; }
 
         // Публичный ключ отправителя транзакции
-        public byte[] PublicKey { get; set; }
+        public byte[]? PublicKey { get; set; }
 
         // Подпись транзакции, созданная отправителем с помощью приватного ключа
-        public byte[] Signature { get; set; }
+        public byte[]? Signature { get; set; }
 
         // Свойство, указывающее, является ли транзакция coinbase (создана как вознаграждение за майнинг блока)
         public bool IsCoinbase { get; set; }
@@ -37,19 +37,20 @@ namespace BlockChain_Colisiym.Models
             From = from;
             To = to;
             Amount = amount;
-            Timestamp = DateTime.Now;
+            Timestamp = DateTime.UtcNow;
             IsCoinbase = false;
             Fee = 0;
         }
 
-        public Transaction(string from, string to, decimal amount, byte[] publicKey, decimal fee = 0)
+        [System.Text.Json.Serialization.JsonConstructor]
+        public Transaction(string from, string to, decimal amount, byte[]? publicKey, decimal fee = 0)
         {
             Id = Guid.NewGuid().ToString();
             From = from;
             To = to;
             Amount = amount;
             PublicKey = publicKey;
-            Timestamp = DateTime.Now;
+            Timestamp = DateTime.UtcNow;
             IsCoinbase = false;
             Fee = fee;
         }
@@ -65,7 +66,7 @@ namespace BlockChain_Colisiym.Models
         // Метод для получения строкового представления транзакции в виде "Id|From|To|Amount|Fee|Timestamp"
         public string ToRawString()
         {
-            return $"{Id}|{From}|{To}|{Amount}|{Fee}|{Timestamp}";
+            return FormattableString.Invariant($"{Id}|{From}|{To}|{Amount}|{Fee}|{Timestamp:O}|{IsCoinbase}");
         }
 
         // Метод для получения строкового представления транзакции
@@ -77,7 +78,7 @@ namespace BlockChain_Colisiym.Models
         // Метод для получения данных транзакции в виде массива байтов, которые будут подписаны отправителем
         public byte[] GetDataToSign()
         {
-            string dataToSign = $"{From}|{To}|{Amount}|{Fee}|{Timestamp}";
+            string dataToSign = FormattableString.Invariant($"{From}|{To}|{Amount}|{Fee}|{Timestamp:O}|{Id}");
             return Encoding.UTF8.GetBytes(dataToSign);
         }
     }

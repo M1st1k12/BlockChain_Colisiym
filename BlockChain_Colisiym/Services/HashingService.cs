@@ -15,8 +15,7 @@ namespace BlockChain_Colisiym.Services
             //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.Data}{block.Author}{block.DifficultyMining}{block.Nonce}";
             //var stringTransactionRaw = string.Concat(block.Transactions.Select(t => t.ToRawString()));
             //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{stringTransactionRaw}{block.Nonce}{block.DifficultyMining}";
-            var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.MerkleRoot}{block.Nonce}{block.DifficultyMining}";
-            return ComputeHash(blockData);
+            return ComputeBlockHash(block, block.Nonce);
         }
 
         //вычисляем хеш блока с отдельным nonce для потоков
@@ -25,7 +24,8 @@ namespace BlockChain_Colisiym.Services
             //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.Data}{block.Author}{block.DifficultyMining}{nonce}";
             //var stringTransactionRaw = string.Concat(block.Transactions.Select(t => t.ToRawString()));
             //var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{stringTransactionRaw}{nonce}{block.DifficultyMining}";
-            var blockData = $"{block.Index}{block.PreviousHash}{block.TimeStamp}{block.MerkleRoot}{nonce}{block.DifficultyMining}";
+            var blockData = FormattableString.Invariant(
+                $"{block.Index}|{block.PreviousHash}|{block.TimeStamp:O}|{block.MerkleRoot}|{nonce}|{block.DifficultyMining}");
             return ComputeHash(blockData);
         }
 

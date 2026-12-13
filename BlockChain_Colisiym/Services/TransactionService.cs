@@ -64,6 +64,10 @@ namespace BlockChain_Colisiym.Services
             {
                 return (false, "Transaction fee cannot be negative.");
             }
+            if (transaction.Amount > decimal.MaxValue - transaction.Fee)
+            {
+                return (false, "Transaction amount and fee exceed maximum allowed value.");
+            }
             if (transaction.PublicKey == null || transaction.PublicKey.Length == 0)
             {
                 return (false, "Public key is required.");
@@ -75,6 +79,18 @@ namespace BlockChain_Colisiym.Services
             if (!_walletService.VerifySignature(transaction.GetDataToSign(), transaction.Signature, transaction.PublicKey))
             {
                 return (false, "Invalid signature.");
+            }
+            if (!WalletService.IsValidAddress(transaction.From))
+            {
+                return (false, "Invalid sender address.");
+            }
+            if (!WalletService.IsValidAddress(transaction.To))
+            {
+                return (false, "Invalid recipient address.");
+            }
+            if (_walletService.GetAddress(transaction.PublicKey) != transaction.From)
+            {
+                return (false, "Public key does not match sender address.");
             }
             return (true, string.Empty);
         }

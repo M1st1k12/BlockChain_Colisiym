@@ -11,7 +11,7 @@ namespace BlockChain_Colisiym.Services
     {
         public void DisplayChain(BlockChain blockChain)
         {
-            foreach (var block in blockChain.Chain)
+            foreach (var block in blockChain.GetChainSnapshot())
             {
                 Console.WriteLine($"Index: {block.Index}");
                 Console.WriteLine($"Hash: {block.Hash}");
@@ -54,7 +54,7 @@ namespace BlockChain_Colisiym.Services
             Console.WriteLine($"Transaction history for {wallet.Name} ({wallet.Address}):");
             bool found = false;
 
-            foreach (var block in blockchain.Chain)
+            foreach (var block in blockchain.GetChainSnapshot())
             {
                 foreach (var tx in block.Transactions)
                 {

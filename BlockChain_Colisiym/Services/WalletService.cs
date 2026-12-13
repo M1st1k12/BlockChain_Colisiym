@@ -21,17 +21,38 @@ namespace BlockChain_Colisiym.Services
             return new Wallet(name, address, publicKey, privateKey);
         }
 
-        private string GetAddress(byte[] publicKey)
+        public string GetAddress(byte[] publicKey)
         {
             byte[] hash = SHA256.Create().ComputeHash(publicKey);
-            return Convert.ToHexString(hash).ToLower()[..10];
+            return Convert.ToHexString(hash).ToLower()[..40];
         }
 
         public bool VerifySignature(byte[] data, byte[] signature, byte[] publicKey)
         {
             using var ecdsa = ECDsa.Create(); // Создание нового экземпляра ECDsa для проверки подписи
-            ecdsa.ImportSubjectPublicKeyInfo(publicKey, out _); // Считывание публичного ключа
-            return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256); // Проверка подписи данных с помощью публичного ключа
+            try
+            {
+                ecdsa.ImportSubjectPublicKeyInfo(publicKey, out var bytesRead);
+                return bytesRead == publicKey.Length && ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256);
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
+
+        public static bool IsValidAddress(string address)
+        {
+            // Проверка длины адреса (40 символов для SHA-256 хеша)
+            if (address.Length != 40)
+                return false;
+            // Проверка, содержит ли адрес только шестнадцатеричные символы
+            foreach (char c in address)
+            {
+                if (!Uri.IsHexDigit(c))
+                    return false;
+            }
+            return true;
         }
     }
 }
