@@ -39,13 +39,14 @@ namespace BlockChain_Colisiym.Services
             }
         }
 
-        public void DisplayMempool(List<Transaction> mempool)
+        public void DisplayMempool(Mempool mempool)
         {
             Console.WriteLine("Pending Transactions in Mempool:");
-            foreach (var transaction in mempool)
+            foreach (var (transaction, waitTime) in mempool.GetPendingWithWaitTimes())
             {
-                Console.WriteLine($"Transaction: From {transaction.From} To {transaction.To} Amount {transaction.Amount} Fee {transaction.Fee}");
+                Console.WriteLine($"Transaction {transaction.Id}: From {transaction.From} To {transaction.To} Amount {transaction.Amount} Fee {transaction.Fee} Waiting {waitTime.TotalSeconds:F2} s");
             }
+            Console.WriteLine($"Expired transactions removed (total): {mempool.ExpiredTransactionCount}");
         }
 
         // Выводит все транзакции, где этот кошелек принимал участие

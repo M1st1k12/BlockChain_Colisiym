@@ -40,6 +40,11 @@ namespace BlockChain_Colisiym.Services
         // Метод для проверки, имеет ли определенный адрес достаточно баланса для совершения транзакции с учетом мемпула
         public bool HasSufficientBalance(string address, decimal amount, List<Block> chain, List<Transaction> mempool)
         {
+            return GetAvailableBalance(address, chain, mempool) >= amount;
+        }
+
+        public decimal GetAvailableBalance(string address, List<Block> chain, IReadOnlyList<Transaction> mempool)
+        {
             var balance = GetBalance(address, chain);
             foreach (var transaction in mempool)
             {
@@ -48,7 +53,7 @@ namespace BlockChain_Colisiym.Services
                     balance -= transaction.Amount + transaction.Fee; // Учитываем транзакции и комиссии из мемпула, которые еще не добавлены в блокчейн
                 }
             }
-            return balance >= amount; // Проверяем, достаточно ли баланса для совершения транзакции
+            return balance;
         }
     }
 }

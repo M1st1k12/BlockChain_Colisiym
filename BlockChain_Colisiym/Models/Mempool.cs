@@ -1,66 +1,102 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using BlockChain_Colisiym.Services;
 
 namespace BlockChain_Colisiym.Models
 {
     public class Mempool
     {
+        private static readonly TimeSpan TransactionLifetime = TimeSpan.FromSeconds(60);
+        private sealed record Entry(Transaction Transaction, long AddedAt);
+
         // Коллекция для хранения транзакций, которые еще не были добавлены в блок
-        private readonly List<Transaction> _transactions;
+        private readonly List<Entry> _entries = new();
         // Сервис для работы с транзакциями, используемый для проверки валидности транзакций перед добавлением их в мемпул
         private readonly TransactionService _transactionService;
 
         public Mempool(TransactionService transactionService)
         {
-            _transactions = new List<Transaction>();
             _transactionService = transactionService;
         }
 
         // Количество транзакций в мемпуле
-        public int Count => _transactions.Count;
+        public int Count
+        {
+            get
+            {
+                RemoveExpiredTransactions(Stopwatch.GetTimestamp());
+                return _entries.Count;
+            }
+        }
+
+        public int ExpiredTransactionCount { get; private set; }
 
         // Возвращает список транзакций в мемпуле в виде IReadOnlyList, чтобы предотвратить изменение коллекции извне
-        public IReadOnlyList<Transaction> Pending => _transactions.AsReadOnly();
+        public IReadOnlyList<Transaction> Pending
+        {
+            get
+            {
+                RemoveExpiredTransactions(Stopwatch.GetTimestamp());
+                return _entries.Select(entry => entry.Transaction).ToList().AsReadOnly();
+            }
+        }
+
+        public IReadOnlyList<(Transaction Transaction, TimeSpan WaitTime)> GetPendingWithWaitTimes()
+        {
+            var now = Stopwatch.GetTimestamp();
+            RemoveExpiredTransactions(now);
+            return _entries.Select(entry =>
+                (entry.Transaction, Stopwatch.GetElapsedTime(entry.AddedAt, now))).ToList();
+        }
+
+        private void RemoveExpiredTransactions(long now)
+        {
+            ExpiredTransactionCount += _entries.RemoveAll(entry =>
+                Stopwatch.GetElapsedTime(entry.AddedAt, now) > TransactionLifetime);
+        }
 
         // Метод для добавления транзакции в мемпул
-        public (bool isValid, string errorMessage) AddTransaction(Transaction transaction)
+        public (bool isValid, string errorMessage) AddTransaction(Transaction transaction, List<Block>? chain = null)
         {
+            RemoveExpiredTransactions(Stopwatch.GetTimestamp());
+
             // Проверка валидности транзакции перед добавлением ее в мемпул
-            var validationResult = _transactionService.ValidateTransaction(transaction);
+            var validationResult = chain == null
+                ? _transactionService.ValidateTransaction(transaction)
+                : _transactionService.ValidateBalance(transaction, chain, _entries.Select(entry => entry.Transaction).ToList());
             if (!validationResult.isValid)
             {
                 return (false, validationResult.errorMessage);
             }
-            if (_transactions.Any(t => t.Id == transaction.Id))
+            if (_entries.Any(entry => entry.Transaction.Id == transaction.Id))
             {
                 return (false, "Transaction already exists in the mempool.");
             }
             // Добавление транзакции в мемпул
-            _transactions.Add(transaction);
-            return (true, null);
+            _entries.Add(new Entry(transaction, Stopwatch.GetTimestamp()));
+            return (true, string.Empty);
         }
 
         // Метод для получения определенного количества транзакций из мемпула без их удаления (сначала с наибольшей комиссией)
         public List<Transaction> PeekTransactions(int max)
         {
-            return _transactions.OrderByDescending(order => order.Fee).Take(max).ToList();
+            return Pending.OrderByDescending(transaction => transaction.Fee).Take(max).ToList();
         }
 
         // Справедливий вибір транзакцій (Round-Robin по відправниках)
         public List<Transaction> PeekFairTransactions(int maxCount)
         {
             var selected = new List<Transaction>();
-            if (maxCount <= 0 || Pending == null || !Pending.Any())
+            var pending = Pending;
+            if (maxCount <= 0 || pending.Count == 0)
                 return selected;
 
             var senderQueues = new Dictionary<string, Queue<Transaction>>(StringComparer.OrdinalIgnoreCase);
             var senderOrder = new List<string>();
 
-            foreach (var tx in Pending)
+            foreach (var tx in pending)
             {
                 if (tx == null) continue;
                 string senderKey = tx.From.Trim();
@@ -101,7 +137,7 @@ namespace BlockChain_Colisiym.Models
         public void RemoveTransactions(List<Transaction> transactions)
         {
             var idsToRemove = new HashSet<string>(transactions.Select(t => t.Id));
-            _transactions.RemoveAll(t => idsToRemove.Contains(t.Id));
+            _entries.RemoveAll(entry => idsToRemove.Contains(entry.Transaction.Id));
         }
     }
 }

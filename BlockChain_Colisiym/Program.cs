@@ -225,12 +225,7 @@ var charliewallet = walletService.CreateWallet("Charlie");
 
 decimal GetAvailableBalance(string address)
 {
-    var balance = balanceService.GetBalance(address, blockChainService.Chain);
-    foreach (var tx in blockChainService.Mempool.Pending)
-    {
-        if (tx.From == address) balance -= tx.Amount + tx.Fee;
-    }
-    return balance;
+    return balanceService.GetAvailableBalance(address, blockChainService.Chain, blockChainService.Mempool.Pending);
 }
 
 Wallet SelectWallet(string prompt)
@@ -282,7 +277,6 @@ while (true)
             }
             break;
         case "2":
-            //blockChainService.Mempool.AddTransaction(transactionService.CreateTransaction(alicewallet.Address, bobwallet.Address, 10, 1, alicewallet));
             var sender = SelectWallet("From:");
             var receiver = SelectWallet(" To:");
             Console.Write("Enter Amount: ");
@@ -297,22 +291,14 @@ while (true)
                 try
                 {
                     var tx = transactionService.CreateTransaction(sender.Address, receiver.Address, amount, fee, sender);
-                    var balanceCheck = transactionService.ValidateBalance(tx, blockChainService.Chain, blockChainService.Mempool.Pending.ToList());
-                    if (!balanceCheck.isValid)
+                    var addResult = blockChainService.Mempool.AddTransaction(tx, blockChainService.Chain);
+                    if (!addResult.isValid)
                     {
-                        Console.WriteLine($"Error: {balanceCheck.errorMessage}");
+                        Console.WriteLine($"Error: {addResult.errorMessage}");
                     }
                     else
                     {
-                        var addResult = blockChainService.Mempool.AddTransaction(tx);
-                        if (!addResult.isValid)
-                        {
-                            Console.WriteLine($"Error: {addResult.errorMessage}");
-                        }
-                        else
-                        {
-                            Console.WriteLine($"Transaction added to Mempool: {sender.Name} -> {receiver.Name} (Amount: {amount}, Fee: {fee})");
-                        }
+                        Console.WriteLine($"Transaction added to Mempool: {sender.Name} -> {receiver.Name} (Amount: {amount}, Fee: {fee})");
                     }
                 }
                 catch (Exception ex)
@@ -325,7 +311,7 @@ while (true)
             displayService.DisplayChain(blockChainService);
             break;
         case "4":
-            displayService.DisplayMempool(blockChainService.Mempool.Pending.ToList());
+            displayService.DisplayMempool(blockChainService.Mempool);
             break;
         case "5":
             var isValid = blockChainService.IsValid();
@@ -333,9 +319,11 @@ while (true)
             break;
         case "6":
             Console.WriteLine("Wallet Balances:");
-            Console.WriteLine($"Bob ({bobwallet.Address}): {balanceService.GetBalance(bobwallet.Address, blockChainService.Chain)}");
-            Console.WriteLine($"Alice ({alicewallet.Address}): {balanceService.GetBalance(alicewallet.Address, blockChainService.Chain)}");
-            Console.WriteLine($"Charlie ({charliewallet.Address}): {balanceService.GetBalance(charliewallet.Address, blockChainService.Chain)}");
+            foreach (var wallet in new[] { bobwallet, alicewallet, charliewallet })
+            {
+                var confirmed = balanceService.GetBalance(wallet.Address, blockChainService.Chain);
+                Console.WriteLine($"{wallet.Name} ({wallet.Address}): Confirmed {confirmed}, Available {GetAvailableBalance(wallet.Address)}");
+            }
             break;
         //case "6_old":
         //    for (int i = 0; i < 20; i++)
