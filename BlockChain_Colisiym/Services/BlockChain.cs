@@ -13,7 +13,7 @@ namespace BlockChain_Colisiym.Services
         public readonly decimal _targetBlockTime = 2; 
         public readonly int _adjustEveryNBlocks = 3;
         private readonly decimal _miningReward = 50; // Reward for mining a block
-        private readonly int maxTransactionsPerBlock = 5; // Maximum number of transactions per block
+        private readonly int maxTransactionsPerBlock = 4; // Includes the coinbase transaction.
 
 
         public List<Block> Chain { get; set; }
@@ -105,10 +105,10 @@ namespace BlockChain_Colisiym.Services
                 return false;
             }
 
-            int blockTxLimit = maxTransactionsOverride ?? maxTransactionsPerBlock;
+            int pendingLimit = Math.Max(1, maxTransactionsOverride ?? maxTransactionsPerBlock) - 1;
             var pendingTransactions = fairSelection
-                ? Mempool.PeekFairTransactions(blockTxLimit)
-                : Mempool.PeekTransactions(blockTxLimit);
+                ? Mempool.PeekFairTransactions(pendingLimit)
+                : Mempool.PeekTransactions(pendingLimit);
 
             if (pendingTransactions.Count == 0 && !allowEmptyBlock)
             {
@@ -140,10 +140,10 @@ namespace BlockChain_Colisiym.Services
                 return false;
             }
 
-            int blockTxLimit = maxTransactionsOverride ?? maxTransactionsPerBlock;
+            int pendingLimit = Math.Max(1, maxTransactionsOverride ?? maxTransactionsPerBlock) - 1;
             var pendingTransactions = fairSelection
-                ? Mempool.PeekFairTransactions(blockTxLimit)
-                : Mempool.PeekTransactions(blockTxLimit);
+                ? Mempool.PeekFairTransactions(pendingLimit)
+                : Mempool.PeekTransactions(pendingLimit);
 
             if (pendingTransactions.Count == 0 && !allowEmptyBlock)
             {
@@ -439,6 +439,21 @@ namespace BlockChain_Colisiym.Services
             {
                 Console.WriteLine($"No blocks found containing the text '{text}'.");
             }
+        }
+
+        public bool VerifyTransactionInChain(string txId)
+        {
+            foreach (var block in Chain)
+            {
+                int position = block.Transactions.FindIndex(transaction => transaction.Id == txId);
+                if (position == -1)
+                    continue;
+
+                var proof = _merkleService.BuildProof(block.Transactions, position);
+                return _merkleService.VerifyProof(block.Transactions[position], proof, block.MerkleRoot);
+            }
+
+            return false;
         }
 
         // Поиск транзакции по Id

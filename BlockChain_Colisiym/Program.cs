@@ -249,6 +249,36 @@ Wallet SelectWallet(string prompt)
     };
 }
 
+async Task RunMerkleDemo()
+{
+    var demoChain = new BlockChain();
+    var merkleService = new MerkleService();
+    await demoChain.MineBlockAsync(alicewallet.Address);
+
+    for (int i = 0; i < 4; i++)
+    {
+        var transaction = transactionService.CreateTransaction(alicewallet.Address, bobwallet.Address, 1, alicewallet);
+        var result = demoChain.Mempool.AddTransaction(transaction);
+        if (!result.isValid)
+            throw new InvalidOperationException(result.errorMessage);
+    }
+
+    foreach (int limit in new[] { 4, 2, 1 })
+    {
+        await demoChain.MineBlockAsync(alicewallet.Address, maxTransactionsOverride: limit);
+        var block = demoChain.Chain.Last();
+        var transaction = block.Transactions.Last();
+        var proof = merkleService.BuildProof(block.Transactions, block.Transactions.Count - 1);
+
+        Console.WriteLine($"Block #{block.Index} | Transactions: {block.Transactions.Count} | Proof length: {proof.Count}");
+        Console.WriteLine($"Merkle root: {block.MerkleRoot}");
+        foreach (var step in proof)
+            Console.WriteLine($"  {(step.SiblingIsLeft ? "Left" : "Right")} sibling: {step.SiblingHash}");
+        Console.WriteLine($"Transaction verified: {demoChain.VerifyTransactionInChain(transaction.Id)}");
+        Console.WriteLine();
+    }
+}
+
 while (true)
 {
     Console.WriteLine("Select an option:");
@@ -258,6 +288,8 @@ while (true)
     Console.WriteLine("4. Display Transactions");
     Console.WriteLine("5. Validate Chain");
     Console.WriteLine("6. Display Wallet Balances");
+    Console.WriteLine("7. Verify Transaction by ID");
+    Console.WriteLine("8. Run Merkle Proof Demo");
     Console.WriteLine("0. Exit");
 
     var enter = Console.ReadLine();
@@ -337,15 +369,19 @@ while (true)
             Console.WriteLine($"Alice ({alicewallet.Address}): {balanceService.GetBalance(alicewallet.Address, blockChainService.Chain)}");
             Console.WriteLine($"Charlie ({charliewallet.Address}): {balanceService.GetBalance(charliewallet.Address, blockChainService.Chain)}");
             break;
+        case "7":
+            Console.Write("Transaction ID: ");
+            var transactionId = Console.ReadLine()?.Trim() ?? string.Empty;
+            Console.WriteLine($"Transaction verified: {blockChainService.VerifyTransactionInChain(transactionId)}");
+            break;
+        case "8":
+            await RunMerkleDemo();
+            break;
         //case "6_old":
         //    for (int i = 0; i < 20; i++)
         //    {
         //        await blockChainService.MineBlockAsync(alicewallet.Address);
         //    }
-        //    break;
-        //case "8":
-        //    var selectedWallet = SelectWallet("Select wallet to view transaction history:");
-        //    displayService.PrintTransactionHistory(blockChainService, selectedWallet);
         //    break;
         //case "9":
         //    Console.Write("Enter Transaction Id: ");
